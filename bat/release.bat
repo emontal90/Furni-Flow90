@@ -3,20 +3,6 @@ setlocal enableextensions
 cd /d "%~dp0.."
 title FurniFlow ERP - Auto Release
 
-if exist "D:\flutter\bin" set "PATH=D:\flutter\bin;%PATH%"
-if exist "C:\flutter\bin" set "PATH=C:\flutter\bin;%PATH%"
-if exist "C:\Program Files\Microsoft\jdk-17.0.21.21-hotspot" set "JAVA_HOME=C:\Program Files\Microsoft\jdk-17.0.21.21-hotspot"
-if defined JAVA_HOME (
-    if exist "%JAVA_HOME%\bin" set "PATH=%JAVA_HOME%\bin;%PATH%"
-)
-if exist "D:\Android\Sdk" set "ANDROID_HOME=D:\Android\Sdk"
-
-where flutter >nul 2>nul
-if errorlevel 1 (
-    echo [ERROR] Flutter not found!
-    goto :FAIL
-)
-
 where python >nul 2>nul
 if errorlevel 1 (
     echo [ERROR] Python not found!
@@ -63,31 +49,10 @@ if "%NEW_VER%"=="" (
 )
 
 echo.
-echo [1/4] Version updated: v%CUR_VER% -^> v%NEW_VER%
+echo [1/3] Version updated: v%CUR_VER% -^> v%NEW_VER%
 echo.
 
-echo [2/4] Fetching packages and building Release APK (v%NEW_VER%)...
-call flutter pub get
-if errorlevel 1 (
-    echo [ERROR] flutter pub get failed!
-    goto :FAIL
-)
-
-call flutter build apk --release
-if errorlevel 1 (
-    echo [ERROR] flutter build apk failed!
-    goto :FAIL
-)
-
-if not exist "releases" mkdir "releases"
-if exist "releases\*.apk" del /Q "releases\*.apk" >nul 2>nul
-copy /Y "build\app\outputs\flutter-apk\app-release.apk" "releases\FurniFlow-v%NEW_VER%.apk" >nul
-copy /Y "build\app\outputs\flutter-apk\app-release.apk" "releases\FurniFlow-App.apk" >nul
-copy /Y "build\app\outputs\flutter-apk\app-release.apk" "releases\MobilyaTrack-App.apk" >nul
-echo Saved APK to: %cd%\releases\FurniFlow-v%NEW_VER%.apk
-echo.
-
-echo [3/4] Committing changes to Git...
+echo [2/3] Committing changes to Git...
 git add -A
 git commit -m "Release v%NEW_VER%"
 if errorlevel 1 (
@@ -96,7 +61,7 @@ if errorlevel 1 (
 )
 echo.
 
-echo [4/4] Pushing changes to GitHub...
+echo [3/3] Pushing changes to GitHub (APK will be built on GitHub Actions)...
 git push origin main
 if errorlevel 1 (
     echo.
@@ -106,10 +71,11 @@ if errorlevel 1 (
 
 echo.
 echo ====================================================================
-echo [SUCCESS] Release v%NEW_VER% completed cleanly!
+echo [SUCCESS] Release v%NEW_VER% pushed cleanly!
+echo GitHub Actions is now building the APK in the cloud.
 echo.
-echo 1. Local APK path:
-echo    %cd%\releases\FurniFlow-v%NEW_VER%.apk
+echo 1. GitHub Actions Status:
+echo    https://github.com/emontal90/Furni-Flow90/actions
 echo.
 echo 2. GitHub Releases link:
 echo    https://github.com/emontal90/Furni-Flow90/releases/latest
@@ -117,7 +83,6 @@ echo    Direct Download Link:
 echo    https://github.com/emontal90/Furni-Flow90/releases/latest/download/FurniFlow-App.apk
 echo ====================================================================
 echo.
-start "" explorer "releases"
 goto :DONE
 
 :CANCEL
