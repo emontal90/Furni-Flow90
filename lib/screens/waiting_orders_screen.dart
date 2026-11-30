@@ -21,11 +21,15 @@ class WaitingOrdersScreen extends StatefulWidget {
   State<WaitingOrdersScreen> createState() => _WaitingOrdersScreenState();
 }
 
+enum _WaitingDatePreset { all, today, thisWeek, custom }
+
 class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
   List<Map<String, dynamic>> _orders = [];
   Map<int, List<dynamic>> _categoryCompsById = {};
   final Set<int> _expandedOrderIds = {};
-  String? _filterDate;
+  _WaitingDatePreset _datePreset = _WaitingDatePreset.today;
+  DateTime? _customFromDate;
+  DateTime? _customToDate;
   String _filterCustomer = '';
   String _filterCategory = '';
   String _filterOrderType = 'all'; // 'all', 'نمطي', 'أوردر'
@@ -68,10 +72,80 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
     }
   }
 
+  ({DateTime start, DateTime end}) _currentWeekSatToThu() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final int daysSinceSaturday = (today.weekday + 1) % 7;
+    final saturday = today.subtract(Duration(days: daysSinceSaturday));
+    final thursday = saturday.add(const Duration(days: 5));
+    return (start: saturday, end: thursday);
+  }
+
+  Future<void> _pickCustomDate({required bool isFrom}) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final initial = isFrom ? (_customFromDate ?? today) : (_customToDate ?? _customFromDate ?? today);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+      locale: const Locale('ar', 'EG'),
+      helpText: isFrom ? 'اختر تاريخ التسليم (من)' : 'اختر تاريخ التسليم (إلى)',
+    );
+    if (picked == null || !mounted) return;
+    final clean = DateTime(picked.year, picked.month, picked.day);
+    setState(() {
+      _datePreset = _WaitingDatePreset.custom;
+      if (isFrom) {
+        _customFromDate = clean;
+        if (_customToDate != null && _customToDate!.isBefore(clean)) {
+          _customToDate = clean;
+        }
+      } else {
+        _customToDate = clean;
+        if (_customFromDate != null && _customFromDate!.isAfter(clean)) {
+          _customFromDate = clean;
+        }
+      }
+    });
+  }
+
   List<Map<String, dynamic>> get _filteredOrders {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final week = _currentWeekSatToThu();
+
     return _orders.where((o) {
-      final matchDate =
-          _filterDate == null || o['delivery_date'] == _filterDate;
+      bool matchDate = true;
+      if (_datePreset != _WaitingDatePreset.all) {
+        final rawDate = (o['delivery_date'] ?? '').toString().trim();
+        final parsed = DateTime.tryParse(rawDate);
+        if (parsed == null) {
+          matchDate = false;
+        } else {
+          final orderDay = DateTime(parsed.year, parsed.month, parsed.day);
+          switch (_datePreset) {
+            case _WaitingDatePreset.today:
+              matchDate = orderDay == today;
+              break;
+            case _WaitingDatePreset.thisWeek:
+              matchDate = !orderDay.isBefore(week.start) && !orderDay.isAfter(week.end);
+              break;
+            case _WaitingDatePreset.custom:
+              if (_customFromDate != null && orderDay.isBefore(_customFromDate!)) {
+                matchDate = false;
+              } else if (_customToDate != null && orderDay.isAfter(_customToDate!)) {
+                matchDate = false;
+              }
+              break;
+            case _WaitingDatePreset.all:
+              matchDate = true;
+              break;
+          }
+        }
+      }
+
       final matchCust = _filterCustomer.isEmpty ||
           (o['customer_name'] ?? '').toString().trim() == _filterCustomer.trim();
       final matchCat = _filterCategory.isEmpty ||
@@ -1480,7 +1554,7 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
 
     final bool hasFilter = _filterCustomer.isNotEmpty ||
         _filterCategory.isNotEmpty ||
-        _filterDate != null ||
+        _datePreset != _WaitingDatePreset.today ||
         _filterOrderType != 'all';
 
     return Scaffold(
@@ -1494,33 +1568,31 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
             padding: const EdgeInsets.all(12),
             child: Column(
               children: [
-                // 1. فلتر نوع الطلب (الكل / نمطي / أوردر)
+                // 1. فلتر نوع الطلب (نمطي / أوردر فقط — الضغط مرة أخرى يلغي التحديد)
                 Row(
                   children: [
-                    _TypeFilterChip(
-                      label: 'الكل (${_orders.length})',
-                      icon: Icons.all_inbox_rounded,
-                      isSelected: _filterOrderType == 'all',
-                      onTap: () => setState(() => _filterOrderType = 'all'),
-                    ),
-                    const SizedBox(width: 8),
                     _TypeFilterChip(
                       label: 'نمطي ($standardCount)',
                       icon: Icons.style_rounded,
                       isSelected: _filterOrderType == 'نمطي',
-                      onTap: () => setState(() => _filterOrderType = 'نمطي'),
+                      onTap: () => setState(() {
+                        _filterOrderType = _filterOrderType == 'نمطي' ? 'all' : 'نمطي';
+                      }),
                     ),
                     const SizedBox(width: 8),
                     _TypeFilterChip(
                       label: 'أوردر ($customCount)',
                       icon: Icons.shopping_bag_outlined,
                       isSelected: _filterOrderType == 'أوردر',
-                      onTap: () => setState(() => _filterOrderType = 'أوردر'),
+                      onTap: () => setState(() {
+                        _filterOrderType = _filterOrderType == 'أوردر' ? 'all' : 'أوردر';
+                      }),
                     ),
                   ],
                 ),
                 const SizedBox(height: 10),
 
+                // 2. فلتر اسم الزبون + فلتر اسم الطقم
                 Row(
                   children: [
                     // دروب ليست فلتر اسم الزبون المسجل بقائمة الانتظار
@@ -1583,50 +1655,107 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
+
+                // 3. فلاتر تاريخ التسليم (الكل - اليوم - هذا الأسبوع - تاريخ محدد) والافتراضي اليوم
                 Row(
                   children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.calendar_today, size: 16),
-                        label: Text(_filterDate == null
-                            ? 'فلتر بتاريخ التسليم (الكل)'
-                            : 'أوردرات يوم: $_filterDate'),
-                        onPressed: () async {
-                          final picked = await showDatePicker(
-                            context: context,
-                            initialDate: DateTime.now(),
-                            firstDate: DateTime(2020),
-                            lastDate: DateTime(2035),
-                          );
-                          if (picked != null) {
-                            setState(() => _filterDate =
-                                intl.DateFormat('yyyy-MM-dd').format(picked));
-                          }
-                        },
-                      ),
+                    _TypeFilterChip(
+                      label: 'الكل',
+                      icon: Icons.all_inclusive_rounded,
+                      isSelected: _datePreset == _WaitingDatePreset.all,
+                      onTap: () => setState(() => _datePreset = _WaitingDatePreset.all),
                     ),
-                    if (hasFilter) ...[
-                      const SizedBox(width: 8),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(
-                          foregroundColor: Colors.red.shade700,
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        ),
-                        onPressed: () {
-                          setState(() {
-                            _filterCustomer = '';
-                            _filterCategory = '';
-                            _filterDate = null;
-                            _filterOrderType = 'all';
-                          });
-                        },
-                        icon: const Icon(Icons.filter_alt_off, size: 16),
-                        label: const Text('مسح الفلاتر', style: TextStyle(fontSize: 12)),
-                      ),
-                    ],
+                    const SizedBox(width: 6),
+                    _TypeFilterChip(
+                      label: 'اليوم',
+                      icon: Icons.today_rounded,
+                      isSelected: _datePreset == _WaitingDatePreset.today,
+                      onTap: () => setState(() => _datePreset = _WaitingDatePreset.today),
+                    ),
+                    const SizedBox(width: 6),
+                    _TypeFilterChip(
+                      label: 'هذا الأسبوع',
+                      icon: Icons.date_range_rounded,
+                      isSelected: _datePreset == _WaitingDatePreset.thisWeek,
+                      onTap: () => setState(() => _datePreset = _WaitingDatePreset.thisWeek),
+                    ),
+                    const SizedBox(width: 6),
+                    _TypeFilterChip(
+                      label: 'تاريخ محدد',
+                      icon: Icons.calendar_month_rounded,
+                      isSelected: _datePreset == _WaitingDatePreset.custom,
+                      onTap: () {
+                        final now = DateTime.now();
+                        final today = DateTime(now.year, now.month, now.day);
+                        setState(() {
+                          _datePreset = _WaitingDatePreset.custom;
+                          _customFromDate ??= today;
+                          _customToDate ??= today;
+                        });
+                      },
+                    ),
                   ],
                 ),
+
+                if (_datePreset == _WaitingDatePreset.custom) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.calendar_today, size: 15),
+                          label: Text(
+                            _customFromDate == null
+                                ? 'من تاريخ'
+                                : 'من: ${intl.DateFormat('yyyy-MM-dd').format(_customFromDate!)}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          onPressed: () => _pickCustomDate(isFrom: true),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.calendar_today, size: 15),
+                          label: Text(
+                            _customToDate == null
+                                ? 'إلى تاريخ'
+                                : 'إلى: ${intl.DateFormat('yyyy-MM-dd').format(_customToDate!)}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          onPressed: () => _pickCustomDate(isFrom: false),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+
+                if (hasFilter) ...[
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.red.shade700,
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _filterCustomer = '';
+                          _filterCategory = '';
+                          _datePreset = _WaitingDatePreset.today;
+                          _customFromDate = null;
+                          _customToDate = null;
+                          _filterOrderType = 'all';
+                        });
+                      },
+                      icon: const Icon(Icons.filter_alt_off, size: 16),
+                      label: const Text('مسح الفلاتر', style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
