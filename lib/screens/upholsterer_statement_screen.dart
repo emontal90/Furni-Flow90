@@ -30,7 +30,7 @@ class UpholstererStatementScreen extends StatefulWidget {
       _UpholstererStatementScreenState();
 }
 
-enum _DatePreset { today, last7Days, thisMonth, lastMonth, all, custom }
+enum _DatePreset { today, thisWeek, thisMonth, lastMonth, all, custom }
 
 class _UpholstererStatementScreenState
     extends State<UpholstererStatementScreen> {
@@ -117,9 +117,12 @@ class _UpholstererStatementScreenState
           _fromDate = today;
           _toDate = today;
           break;
-        case _DatePreset.last7Days:
-          _fromDate = today.subtract(const Duration(days: 6));
-          _toDate = today;
+        case _DatePreset.thisWeek:
+          final int daysSinceSaturday = (today.weekday + 1) % 7;
+          final saturday = today.subtract(Duration(days: daysSinceSaturday));
+          final thursday = saturday.add(const Duration(days: 5));
+          _fromDate = saturday;
+          _toDate = thursday;
           break;
         case _DatePreset.thisMonth:
           _fromDate = DateTime(now.year, now.month, 1);
@@ -413,7 +416,7 @@ class _UpholstererStatementScreenState
               children: [
                 _buildPresetChip('اليوم', _DatePreset.today),
                 const SizedBox(width: 6),
-                _buildPresetChip('آخر 7 أيام', _DatePreset.last7Days),
+                _buildPresetChip('هذا الأسبوع', _DatePreset.thisWeek),
                 const SizedBox(width: 6),
                 _buildPresetChip('هذا الشهر', _DatePreset.thisMonth),
                 const SizedBox(width: 6),
