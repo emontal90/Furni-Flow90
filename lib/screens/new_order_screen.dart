@@ -55,7 +55,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   final _totalPriceCtrl = TextEditingController();
   final _paidAmountCtrl = TextEditingController();
   String _orderType = 'نمطي';
-  DateTime _deliveryDate = DateTime.now().add(const Duration(days: 7));
+  DateTime _deliveryDate = DateTime.now();
 
   @override
   void initState() {

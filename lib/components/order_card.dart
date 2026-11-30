@@ -500,18 +500,28 @@ class OrderCard extends StatelessWidget {
               ),
             ],
 
-            // أزرار العمليات للطلبات المسلّمة (زر الحذف بسلة المهملات الصغير كما في تسليم المنجد)
-            if (isDelivered && onDeletePressed != null) ...[
+            // أزرار العمليات للطلبات المسلّمة (حذف + تعديل تاريخ التسليم مؤقتاً)
+            if (isDelivered && (onDeletePressed != null || onEditPressed != null)) ...[
               const SizedBox(height: 10),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  IconButton(
-                    tooltip: 'حذف هذا الطلب المسلّم',
-                    icon: const Icon(Icons.delete_outline, color: Colors.red),
-                    onPressed: onDeletePressed,
-                  ),
-                  const SizedBox.shrink(),
+                  if (onDeletePressed != null)
+                    IconButton(
+                      tooltip: 'حذف هذا الطلب المسلّم',
+                      icon: const Icon(Icons.delete_outline, color: Colors.red),
+                      onPressed: onDeletePressed,
+                    )
+                  else
+                    const SizedBox.shrink(),
+                  if (onEditPressed != null)
+                    IconButton(
+                      tooltip: 'تعديل تاريخ التسليم',
+                      icon: Icon(Icons.edit_rounded, color: AppTheme.accentOnSurface(context)),
+                      onPressed: onEditPressed,
+                    )
+                  else
+                    const SizedBox.shrink(),
                 ],
               ),
             ],

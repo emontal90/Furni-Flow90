@@ -44,7 +44,11 @@ class _DeliveredOrdersScreenState extends State<DeliveredOrdersScreen> {
 
   Future<void> _load() async {
     final db = await DBHelper.instance.database;
-    final data = await db.query('orders', where: "status = 'delivered'", orderBy: 'id DESC');
+    final data = await db.query(
+      'orders',
+      where: "status = 'delivered'",
+      orderBy: 'delivery_date DESC, id DESC',
+    );
     final cats = await db.query('categories', columns: ['id', 'components_json']);
     final Map<int, List<dynamic>> compsMap = {};
     for (final c in cats) {
@@ -62,6 +66,34 @@ class _DeliveredOrdersScreenState extends State<DeliveredOrdersScreen> {
         _orders = data;
         _categoryCompsById = compsMap;
       });
+    }
+  }
+
+  Future<void> _editDeliveredOrderDate(Map<String, dynamic> order) async {
+    final currentStr = (order['delivery_date'] ?? '').toString().trim();
+    final initialDate = DateTime.tryParse(currentStr) ?? DateTime.now();
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+      locale: const Locale('ar', 'EG'),
+      helpText: 'تعديل تاريخ تم التسليم',
+    );
+    if (picked == null) return;
+
+    final newDateStr = intl.DateFormat('yyyy-MM-dd').format(picked);
+    final db = await DBHelper.instance.database;
+    await db.update(
+      'orders',
+      {'delivery_date': newDateStr},
+      where: 'id = ?',
+      whereArgs: [order['id']],
+    );
+    AppEvents.instance.notifyAll();
+    if (mounted) {
+      AppNotification.showSuccess(context, 'تم تعديل تاريخ التسليم إلى $newDateStr');
     }
   }
 
@@ -177,7 +209,23 @@ class _DeliveredOrdersScreenState extends State<DeliveredOrdersScreen> {
       }
 
       return true;
-    }).toList();
+    }).toList()
+      ..sort((a, b) {
+        final dateA = (a['delivery_date'] ?? '').toString().trim();
+        final dateB = (b['delivery_date'] ?? '').toString().trim();
+        final parsedA = DateTime.tryParse(dateA);
+        final parsedB = DateTime.tryParse(dateB);
+        int cmp;
+        if (parsedA != null && parsedB != null) {
+          cmp = parsedB.compareTo(parsedA);
+        } else {
+          cmp = dateB.compareTo(dateA);
+        }
+        if (cmp != 0) return cmp;
+        final idA = (a['id'] as int?) ?? 0;
+        final idB = (b['id'] as int?) ?? 0;
+        return idB.compareTo(idA);
+      });
   }
 
   Future<void> _pickDateRange() async {
@@ -537,6 +585,7 @@ class _DeliveredOrdersScreenState extends State<DeliveredOrdersScreen> {
                           isDelivered: true,
                           collapsible: true,
                           isExpanded: isExpanded,
+                          onEditPressed: () => _editDeliveredOrderDate(order),
                           onDeletePressed: () => _confirmDeleteDeliveredOrder(order),
                           onToggleExpand: () {
                             setState(() {
