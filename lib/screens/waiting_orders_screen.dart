@@ -26,6 +26,7 @@ enum _WaitingDatePreset { all, today, thisWeek, custom }
 class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
   List<Map<String, dynamic>> _orders = [];
   Map<int, List<dynamic>> _categoryCompsById = {};
+  Map<int, Map<String, dynamic>> _categoriesById = {};
   final Set<int> _expandedOrderIds = {};
   _WaitingDatePreset _datePreset = _WaitingDatePreset.today;
   DateTime? _customFromDate;
@@ -52,11 +53,16 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
     await CategoryStockHelper.syncDatabaseStock(db);
     final data = await db.query('orders',
         where: "status = 'waiting'", orderBy: 'delivery_date ASC');
-    final cats = await db.query('categories', columns: ['id', 'components_json']);
+    final cats = await db.query(
+      'categories',
+      columns: ['id', 'name', 'stock_qty', 'components_json'],
+    );
     final Map<int, List<dynamic>> compsMap = {};
+    final Map<int, Map<String, dynamic>> catsById = {};
     for (final c in cats) {
       final cid = c['id'] as int?;
       if (cid == null) continue;
+      catsById[cid] = c;
       try {
         final decoded = jsonDecode((c['components_json'] ?? '[]').toString());
         if (decoded is List) {
@@ -68,6 +74,7 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
       setState(() {
         _orders = data;
         _categoryCompsById = compsMap;
+        _categoriesById = catsById;
       });
     }
   }
@@ -772,11 +779,17 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
       rawOrderComps = jsonDecode((order['selected_components_json'] ?? '[]').toString());
     } catch (_) {}
 
-    final catRows = await db.query(
+    final allCatRows = await db.query(
       'categories',
-      where: 'id = ?',
-      whereArgs: [order['category_id']],
+      columns: ['id', 'name', 'stock_qty', 'components_json'],
     );
+    final Map<int, Map<String, dynamic>> freshCategoriesById = {
+      for (final row in allCatRows)
+        if (row['id'] is int) row['id'] as int: row,
+    };
+    final int? primaryCatId = order['category_id'] as int?;
+    final primaryCatRow = primaryCatId != null ? freshCategoriesById[primaryCatId] : null;
+    final catRows = primaryCatRow != null ? [primaryCatRow] : <Map<String, dynamic>>[];
 
     List rawCatComps = [];
     int oldCatStock = 0;
@@ -801,6 +814,129 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
     final int maxOrderSets = orderSummary.sets;
     final int totalAvailablePieces = orderSummary.totalPieces;
 
+    final Map<String, int> fullDeliverMap = {
+      for (final p in orderPieces) (p['name'] as String): (p['qty'] as int),
+    };
+    final fullStockCheck = OrderDeliveryHelper.checkStockAvailability(
+      orderPieces: orderPieces,
+      deliverQuantities: fullDeliverMap,
+      rawCategoryComps: rawCatComps,
+      categoriesById: freshCategoriesById,
+      fallbackCategoryStock: oldCatStock,
+      primaryCategoryId: primaryCatId,
+      primaryCategoryName: (order['category_name'] ?? '').toString().trim(),
+      fallbackOrderSets: orderSets,
+    );
+
+    bool isPartialMode = false;
+    if (!fullStockCheck.isSufficient) {
+      if (!mounted) return;
+      final bool canPartialDeliver = orderPieces.isNotEmpty &&
+          OrderDeliveryHelper.hasAnyAvailablePiece(
+            orderPieces: orderPieces,
+            rawCategoryComps: rawCatComps,
+            categoriesById: freshCategoriesById,
+            fallbackCategoryStock: oldCatStock,
+            primaryCategoryId: primaryCatId,
+          );
+
+      final bool? proceedPartial = await showDialog<bool>(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: AppTheme.dangerBg(dCtx),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppTheme.dangerBorder(dCtx)),
+                ),
+                child: Icon(
+                  Icons.warning_amber_rounded,
+                  color: AppTheme.dangerFg(dCtx),
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'رصيد المخزن لا يسمح',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'لا يمكن تنفيذ تسليم هذا الطلب حالياً لأن رصيد المخزن لا يسمح بالكميات المطلوبة:',
+                  style: TextStyle(fontSize: 13.5, height: 1.45),
+                ),
+                if (fullStockCheck.shortages.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppTheme.dangerBg(dCtx),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppTheme.dangerBorder(dCtx)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: fullStockCheck.shortages.map((s) {
+                        final catSuffix = (s.categoryName != null && s.categoryName!.isNotEmpty)
+                            ? ' (${s.categoryName})'
+                            : '';
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Text(
+                            '• ${s.pieceName}$catSuffix: المطلوب ${s.requiredQty} — المتاح ${s.availableQty}',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.dangerFg(dCtx),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            if (canPartialDeliver)
+              TextButton(
+                onPressed: () => Navigator.pop(dCtx, true),
+                child: const Text(
+                  'تسليم جزئي للمتاح',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primaryNavy,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('حسناً'),
+            ),
+          ],
+        ),
+      );
+
+      if (proceedPartial != true) return;
+      isPartialMode = true;
+    }
+
     int deliverSets = 0;
     final Map<String, int> extraQty = {
       for (final p in orderPieces) (p['name'] as String): 0,
@@ -818,7 +954,6 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
       }
     }
 
-    bool isPartialMode = false;
     bool isSaving = false;
 
     if (!mounted) return;
@@ -850,8 +985,20 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
             primaryCategoryId: order['category_id'] as int?,
           );
 
+          final liveStockCheck = OrderDeliveryHelper.checkStockAvailability(
+            orderPieces: orderPieces,
+            deliverQuantities: partialDeliverMap,
+            rawCategoryComps: rawCatComps,
+            categoriesById: freshCategoriesById,
+            fallbackCategoryStock: oldCatStock,
+            primaryCategoryId: primaryCatId,
+            primaryCategoryName: (order['category_name'] ?? '').toString().trim(),
+            fallbackOrderSets: orderSets,
+          );
+
           final int currentDeliverCount = livePreview.totalDeliveredPieces;
           final bool canSubmit = !isSaving &&
+              liveStockCheck.isSufficient &&
               (orderPieces.isEmpty || currentDeliverCount > 0);
 
           final String deliveredLabel = OrderSetSummary(
@@ -1263,6 +1410,40 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
                   ),
                 ],
 
+                if (!liveStockCheck.isSufficient) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppTheme.dangerBg(ctx),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppTheme.dangerBorder(ctx)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          size: 18,
+                          color: AppTheme.dangerFg(ctx),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'رصيد المخزن لا يسمح بتسليم الكمية المحددة (${liveStockCheck.shortages.map((s) => '${s.pieceName}: متاح ${s.availableQty}').join('، ')})',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: AppTheme.dangerFg(ctx),
+                              height: 1.35,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
                 const SizedBox(height: 12),
 
                 // 4. شريط التأكيد السفلي الثابت (لا يختفي أبداً أسفل الشاشة)
@@ -1288,12 +1469,60 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
                                 try {
                                   final Map<String, int> deliverMap = partialDeliverMap;
 
-                                  final int? primaryCatId = order['category_id'] as int?;
+                                  // فحص نهائي لرصيد المخزن من قاعدة البيانات قبل التنفيذ لمنع أي تسليم غير متاح
+                                  final latestCatRows = await db.query(
+                                    'categories',
+                                    columns: ['id', 'name', 'stock_qty', 'components_json'],
+                                  );
+                                  final Map<int, Map<String, dynamic>> latestCatsById = {
+                                    for (final row in latestCatRows)
+                                      if (row['id'] is int) row['id'] as int: row,
+                                  };
+                                  final latestPrimaryCat =
+                                      primaryCatId != null ? latestCatsById[primaryCatId] : null;
+                                  List latestRawCatComps = [];
+                                  final int latestOldCatStock =
+                                      (latestPrimaryCat?['stock_qty'] as int?) ?? 0;
+                                  if (latestPrimaryCat != null) {
+                                    try {
+                                      final decoded = jsonDecode(
+                                        (latestPrimaryCat['components_json'] ?? '[]').toString(),
+                                      );
+                                      if (decoded is List) latestRawCatComps = decoded;
+                                    } catch (_) {}
+                                  }
+
+                                  final finalStockCheck = OrderDeliveryHelper.checkStockAvailability(
+                                    orderPieces: orderPieces,
+                                    deliverQuantities: deliverMap,
+                                    rawCategoryComps: latestRawCatComps,
+                                    categoriesById: latestCatsById,
+                                    fallbackCategoryStock: latestOldCatStock,
+                                    primaryCategoryId: primaryCatId,
+                                    primaryCategoryName:
+                                        (order['category_name'] ?? '').toString().trim(),
+                                    fallbackOrderSets: orderSets,
+                                  );
+
+                                  if (!finalStockCheck.isSufficient) {
+                                    if (ctx.mounted) {
+                                      setModalState(() => isSaving = false);
+                                      Navigator.pop(ctx);
+                                    }
+                                    if (mounted) {
+                                      AppNotification.showWarning(
+                                        context,
+                                        'رصيد المخزن لا يسمح بتسليم هذا الطلب',
+                                      );
+                                    }
+                                    return;
+                                  }
+
                                   final calc = OrderDeliveryHelper.computeDelivery(
                                     orderPieces: orderPieces,
                                     deliverQuantities: deliverMap,
-                                    rawCategoryComps: rawCatComps,
-                                    fallbackCategoryStock: oldCatStock,
+                                    rawCategoryComps: latestRawCatComps,
+                                    fallbackCategoryStock: latestOldCatStock,
                                     primaryCategoryId: primaryCatId,
                                   );
 
@@ -1371,7 +1600,7 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
                                       });
                                     }
 
-                                    if (catRows.isNotEmpty) {
+                                    if (latestPrimaryCat != null) {
                                       await txn.update(
                                         'categories',
                                         {
@@ -1427,7 +1656,7 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
                                   final String summaryPieces = calc.deliveredComps
                                       .map((c) => '${c['name']}: ${c['qty']}')
                                       .join('، ');
-                                  final int setDelta = calc.newCategorySets - oldCatStock;
+                                  final int setDelta = calc.newCategorySets - latestOldCatStock;
 
                                   final primaryPiecesDelta = calc.deliveredComps
                                       .where((c) =>
@@ -1781,9 +2010,14 @@ class _WaitingOrdersScreenState extends State<WaitingOrdersScreen> {
                         final order = list[i];
                         final int orderId = (order['id'] as int?) ?? i;
                         final bool isExpanded = _expandedOrderIds.contains(orderId);
+                        final stockCheck = OrderDeliveryHelper.checkOrderStockAvailability(
+                          order: order,
+                          categoriesById: _categoriesById,
+                        );
                         return OrderCard(
                           order: order,
                           categoryComponents: _categoryCompsById[order['category_id']],
+                          isStockInsufficient: !stockCheck.isSufficient,
                           collapsible: true,
                           isExpanded: isExpanded,
                           onToggleExpand: () {

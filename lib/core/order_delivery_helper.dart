@@ -100,6 +100,32 @@ class DeliveryCalculationResult {
   });
 }
 
+class StockShortageItem {
+  final String pieceName;
+  final String? categoryName;
+  final int requiredQty;
+  final int availableQty;
+
+  const StockShortageItem({
+    required this.pieceName,
+    this.categoryName,
+    required this.requiredQty,
+    required this.availableQty,
+  });
+
+  int get missingQty => math.max(0, requiredQty - availableQty);
+}
+
+class StockAvailabilityResult {
+  final bool isSufficient;
+  final List<StockShortageItem> shortages;
+
+  const StockAvailabilityResult({
+    required this.isSufficient,
+    required this.shortages,
+  });
+}
+
 class OrderDeliveryHelper {
   static int _parseInt(dynamic value, {int fallback = 0}) {
     if (value is int) return value;
@@ -534,5 +560,251 @@ class OrderDeliveryHelper {
 
     return updates;
   }
-}
 
+  /// التحقق مما إذا كان رصيد المخزن يسمح بتسليم الكميات المطلوبة (للطلب كامل أو لتسليم جزئي)
+  static StockAvailabilityResult checkStockAvailability({
+    required List<Map<String, dynamic>> orderPieces,
+    required Map<String, int> deliverQuantities,
+    required List<dynamic> rawCategoryComps,
+    required Map<int, Map<String, dynamic>> categoriesById,
+    int fallbackCategoryStock = 0,
+    int? primaryCategoryId,
+    String? primaryCategoryName,
+    int fallbackOrderSets = 1,
+  }) {
+    final shortages = <StockShortageItem>[];
+
+    if (orderPieces.isEmpty) {
+      if (rawCategoryComps.isEmpty) {
+        final reqSets = fallbackOrderSets > 0 ? fallbackOrderSets : 1;
+        final availSets = math.max(0, fallbackCategoryStock);
+        if (availSets < reqSets) {
+          shortages.add(StockShortageItem(
+            pieceName: 'طقم كامل',
+            categoryName: primaryCategoryName,
+            requiredQty: reqSets,
+            availableQty: availSets,
+          ));
+        }
+      }
+      return StockAvailabilityResult(
+        isSufficient: shortages.isEmpty,
+        shortages: shortages,
+      );
+    }
+
+    final primaryAvailableByName = <String, int>{};
+    for (final item in rawCategoryComps) {
+      if (item is! Map) continue;
+      final name = (item['name'] ?? '').toString().trim();
+      if (name.isEmpty) continue;
+      primaryAvailableByName[name] = math.max(0, _parseInt(item['qty']));
+    }
+
+    final primaryRequiredByName = <String, int>{};
+    final secondaryRequiredByCatId = <int, Map<String, int>>{};
+
+    for (final piece in orderPieces) {
+      final name = (piece['name'] ?? '').toString().trim();
+      final originalQty = _parseInt(piece['qty']);
+      if (name.isEmpty || originalQty <= 0) continue;
+
+      final requested = deliverQuantities[name] ?? 0;
+      final toDeliver = requested.clamp(0, originalQty);
+      if (toDeliver <= 0) continue;
+
+      final int? sourceCatId = piece['source_category_id'] is int
+          ? piece['source_category_id'] as int
+          : int.tryParse(piece['source_category_id']?.toString() ?? '');
+      final String sourcePieceName = (piece['source_piece_name'] ?? '').toString().trim();
+      final bool isFromOtherCategory = sourceCatId != null && sourceCatId > 0;
+      final bool isCustom = piece['is_custom'] == true || isFromOtherCategory;
+
+      if (!isFromOtherCategory || (primaryCategoryId != null && sourceCatId == primaryCategoryId)) {
+        final targetPieceName =
+            (isFromOtherCategory && sourcePieceName.isNotEmpty) ? sourcePieceName : name;
+        // القطعة المخصصة الحرة غير المسجلة في مكونات المخزن لا تمنع التسليم
+        if (isCustom && !isFromOtherCategory && !primaryAvailableByName.containsKey(targetPieceName)) {
+          continue;
+        }
+        primaryRequiredByName[targetPieceName] =
+            (primaryRequiredByName[targetPieceName] ?? 0) + toDeliver;
+      } else {
+        final targetPieceName = sourcePieceName.isNotEmpty ? sourcePieceName : name;
+        final secMap = secondaryRequiredByCatId.putIfAbsent(sourceCatId, () => {});
+        secMap[targetPieceName] = (secMap[targetPieceName] ?? 0) + toDeliver;
+      }
+    }
+
+    if (rawCategoryComps.isNotEmpty) {
+      for (final entry in primaryRequiredByName.entries) {
+        final avail = primaryAvailableByName[entry.key] ?? 0;
+        if (entry.value > avail) {
+          shortages.add(StockShortageItem(
+            pieceName: entry.key,
+            categoryName: primaryCategoryName,
+            requiredQty: entry.value,
+            availableQty: avail,
+          ));
+        }
+      }
+    } else if (primaryRequiredByName.isNotEmpty) {
+      final reqSets = fallbackOrderSets > 0 ? fallbackOrderSets : 1;
+      final availSets = math.max(0, fallbackCategoryStock);
+      if (availSets < reqSets) {
+        shortages.add(StockShortageItem(
+          pieceName: 'طقم كامل',
+          categoryName: primaryCategoryName,
+          requiredQty: reqSets,
+          availableQty: availSets,
+        ));
+      }
+    }
+
+    for (final catEntry in secondaryRequiredByCatId.entries) {
+      final secCat = categoriesById[catEntry.key];
+      final secCatName = (secCat?['name'] ?? '').toString().trim();
+      final secAvailableByName = <String, int>{};
+      if (secCat != null) {
+        try {
+          final decoded = jsonDecode((secCat['components_json'] ?? '[]').toString());
+          if (decoded is List) {
+            for (final item in decoded) {
+              if (item is! Map) continue;
+              final pName = (item['name'] ?? '').toString().trim();
+              if (pName.isEmpty) continue;
+              secAvailableByName[pName] = math.max(0, _parseInt(item['qty']));
+            }
+          }
+        } catch (_) {}
+      }
+      for (final pieceEntry in catEntry.value.entries) {
+        final avail = secAvailableByName[pieceEntry.key] ?? 0;
+        if (pieceEntry.value > avail) {
+          shortages.add(StockShortageItem(
+            pieceName: pieceEntry.key,
+            categoryName: secCatName.isNotEmpty ? secCatName : null,
+            requiredQty: pieceEntry.value,
+            availableQty: avail,
+          ));
+        }
+      }
+    }
+
+    return StockAvailabilityResult(
+      isSufficient: shortages.isEmpty,
+      shortages: shortages,
+    );
+  }
+
+  /// فحص سريع لمدى توفر رصيد المخزن لتسليم الطلب بالكامل (يُستخدم لعلامة التحذير على الكارت)
+  static StockAvailabilityResult checkOrderStockAvailability({
+    required Map<String, dynamic> order,
+    required Map<int, Map<String, dynamic>> categoriesById,
+  }) {
+    final int? primaryCatId = order['category_id'] is int
+        ? order['category_id'] as int
+        : int.tryParse(order['category_id']?.toString() ?? '');
+    final primaryCat = primaryCatId != null ? categoriesById[primaryCatId] : null;
+    final int oldCatStock = _parseInt(primaryCat?['stock_qty']);
+
+    List<dynamic> rawCatComps = const [];
+    if (primaryCat != null) {
+      try {
+        final decoded = jsonDecode((primaryCat['components_json'] ?? '[]').toString());
+        if (decoded is List) rawCatComps = decoded;
+      } catch (_) {}
+    }
+
+    List<dynamic> rawOrderComps = const [];
+    try {
+      final decoded = jsonDecode((order['selected_components_json'] ?? '[]').toString());
+      if (decoded is List) rawOrderComps = decoded;
+    } catch (_) {}
+
+    final int orderSets = _parseInt(order['sets_count'], fallback: 1);
+    final orderPieces = extractOrderPieces(
+      rawOrderComps,
+      rawCatComps,
+      setsCount: orderSets,
+    );
+    final deliverAll = <String, int>{
+      for (final p in orderPieces) (p['name'] as String): (p['qty'] as int),
+    };
+
+    return checkStockAvailability(
+      orderPieces: orderPieces,
+      deliverQuantities: deliverAll,
+      rawCategoryComps: rawCatComps,
+      categoriesById: categoriesById,
+      fallbackCategoryStock: oldCatStock,
+      primaryCategoryId: primaryCatId,
+      primaryCategoryName:
+          (order['category_name'] ?? primaryCat?['name'] ?? '').toString().trim(),
+      fallbackOrderSets: orderSets,
+    );
+  }
+
+  /// التحقق مما إذا كان هناك قطعة واحدة على الأقل من الطلب متوفرة بالمخزن (لإتاحة التسليم الجزئي)
+  static bool hasAnyAvailablePiece({
+    required List<Map<String, dynamic>> orderPieces,
+    required List<dynamic> rawCategoryComps,
+    required Map<int, Map<String, dynamic>> categoriesById,
+    int fallbackCategoryStock = 0,
+    int? primaryCategoryId,
+  }) {
+    if (orderPieces.isEmpty) return fallbackCategoryStock > 0;
+
+    final primaryAvailableByName = <String, int>{};
+    for (final item in rawCategoryComps) {
+      if (item is! Map) continue;
+      final name = (item['name'] ?? '').toString().trim();
+      if (name.isEmpty) continue;
+      primaryAvailableByName[name] = math.max(0, _parseInt(item['qty']));
+    }
+
+    for (final piece in orderPieces) {
+      final name = (piece['name'] ?? '').toString().trim();
+      final originalQty = _parseInt(piece['qty']);
+      if (name.isEmpty || originalQty <= 0) continue;
+
+      final int? sourceCatId = piece['source_category_id'] is int
+          ? piece['source_category_id'] as int
+          : int.tryParse(piece['source_category_id']?.toString() ?? '');
+      final String sourcePieceName = (piece['source_piece_name'] ?? '').toString().trim();
+      final bool isFromOtherCategory = sourceCatId != null && sourceCatId > 0;
+      final bool isCustom = piece['is_custom'] == true || isFromOtherCategory;
+
+      if (!isFromOtherCategory || (primaryCategoryId != null && sourceCatId == primaryCategoryId)) {
+        final targetPieceName =
+            (isFromOtherCategory && sourcePieceName.isNotEmpty) ? sourcePieceName : name;
+        if (isCustom && !isFromOtherCategory && !primaryAvailableByName.containsKey(targetPieceName)) {
+          return true;
+        }
+        if (rawCategoryComps.isNotEmpty) {
+          if ((primaryAvailableByName[targetPieceName] ?? 0) > 0) return true;
+        } else if (fallbackCategoryStock > 0) {
+          return true;
+        }
+      } else {
+        final secCat = categoriesById[sourceCatId];
+        if (secCat == null) continue;
+        final targetPieceName = sourcePieceName.isNotEmpty ? sourcePieceName : name;
+        try {
+          final decoded = jsonDecode((secCat['components_json'] ?? '[]').toString());
+          if (decoded is List) {
+            for (final item in decoded) {
+              if (item is! Map) continue;
+              if ((item['name'] ?? '').toString().trim() == targetPieceName &&
+                  _parseInt(item['qty']) > 0) {
+                return true;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    return false;
+  }
+}

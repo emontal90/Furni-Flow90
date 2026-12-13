@@ -14,6 +14,7 @@ class OrderCard extends StatelessWidget {
   final bool collapsible;
   final bool isExpanded;
   final VoidCallback? onToggleExpand;
+  final bool isStockInsufficient;
 
   const OrderCard({
     super.key,
@@ -26,6 +27,7 @@ class OrderCard extends StatelessWidget {
     this.collapsible = false,
     this.isExpanded = true,
     this.onToggleExpand,
+    this.isStockInsufficient = false,
   });
 
   @override
@@ -104,18 +106,47 @@ class OrderCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(
-                        '${order['customer_name']}',
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: collapsible ? 15.5 : 17,
-                          fontWeight: FontWeight.bold,
-                          color: AppTheme.textPrimary(context),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Text(
+                              '${order['customer_name']}',
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: collapsible ? 15.5 : 17,
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.textPrimary(context),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
+                        if (!isDelivered && isStockInsufficient) ...[
+                          const SizedBox(width: 6),
+                          Tooltip(
+                            message: 'رصيد المخزن لا يسمح بتسليم الطلب',
+                            child: Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                color: AppTheme.dangerBg(context),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: AppTheme.dangerBorder(context),
+                                  width: 1,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.warning_amber_rounded,
+                                size: 14,
+                                color: AppTheme.dangerFg(context),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     if (collapsible) ...[
                       const SizedBox(height: 3),
@@ -603,9 +634,11 @@ class OrderCard extends StatelessWidget {
               ? (collapsible && isExpanded
                   ? Colors.green.shade500
                   : Colors.green.shade200)
-              : (collapsible && isExpanded
-                  ? AppTheme.royalGold
-                  : AppTheme.royalGold.withValues(alpha: 0.4)),
+              : isStockInsufficient
+                  ? AppTheme.dangerBorder(context)
+                  : (collapsible && isExpanded
+                      ? AppTheme.royalGold
+                      : AppTheme.royalGold.withValues(alpha: 0.4)),
           width: (collapsible && isExpanded) ? 1.5 : 1.2,
         ),
       ),
