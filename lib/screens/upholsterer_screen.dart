@@ -401,11 +401,13 @@ class _UpholstererScreenState extends State<UpholstererScreen>
     final String targetType = isReceiveTab ? 'receive' : 'send';
     final catComps = CategoryStockHelper.getMainComponents(category['components_json']);
 
-    final matchingTxs = _transactions.where((tx) {
-      if ((tx['action_type'] ?? '').toString() != targetType) return false;
-      if (CategoryStockHelper.parseInt(tx['category_id']) == catId) return true;
-      return SearchableSelectFormField.normalizeArabic((tx['category_name'] ?? '').toString()) == normName;
-    }).toList();
+    List<Map<String, dynamic>> collectMatchingTxs() {
+      return _transactions.where((tx) {
+        if ((tx['action_type'] ?? '').toString() != targetType) return false;
+        if (CategoryStockHelper.parseInt(tx['category_id']) == catId) return true;
+        return SearchableSelectFormField.normalizeArabic((tx['category_name'] ?? '').toString()) == normName;
+      }).toList();
+    }
 
     showModalBottomSheet<void>(
       context: context,
@@ -414,170 +416,774 @@ class _UpholstererScreenState extends State<UpholstererScreen>
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => Padding(
-        padding: AppTheme.modalSheetPadding(ctx),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final matchingTxs = collectMatchingTxs();
+          return Padding(
+            padding: AppTheme.modalSheetPadding(ctx),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(
-                  isReceiveTab ? Icons.move_to_inbox_rounded : Icons.outbox_rounded,
-                  color: isReceiveTab ? Colors.green.shade600 : AppTheme.accentOnSurface(ctx),
-                  size: 24,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Text(
-                      isReceiveTab ? 'سجل الاستلام — $catName' : 'سجل التسليم — $catName',
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.bold,
-                        color: AppTheme.textPrimary(ctx),
-                      ),
+                Row(
+                  children: [
+                    Icon(
+                      isReceiveTab ? Icons.move_to_inbox_rounded : Icons.outbox_rounded,
+                      color: isReceiveTab ? Colors.green.shade600 : AppTheme.accentOnSurface(ctx),
+                      size: 24,
                     ),
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  onPressed: () => Navigator.pop(ctx),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (matchingTxs.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 28),
-                child: Text(
-                  isReceiveTab
-                      ? 'لا توجد حركات استلام مسجلة لصنف "$catName" حتى الآن.'
-                      : 'لا توجد حركات تسليم مسجلة لصنف "$catName" حتى الآن.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppTheme.textMuted(ctx), fontSize: 14),
-                ),
-              )
-            else
-              ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.58),
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: matchingTxs.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (_, idx) {
-                    final tx = matchingTxs[idx];
-                    final txPieces = CategoryStockHelper.parseComponents(tx['pieces_json']);
-                    final summary = OrderDeliveryHelper.summarizeOrder(
-                      orderComps: txPieces,
-                      rawCategoryComps: catComps,
-                    );
-                    final label = CategoryStockHelper.formatSetsAndIndividual(
-                      summary.sets,
-                      summary.individualPieces,
-                    );
-                    final dateStr = StockMovementHelper.formatDateString12(
-                      (tx['created_at'] ?? tx['action_date'] ?? '').toString(),
-                    );
-                    final uphName = (tx['upholsterer_name'] ?? '').toString().trim();
-
-                    return Container(
-                      padding: const EdgeInsets.all(11),
-                      decoration: BoxDecoration(
-                        color: AppTheme.subtleBg(ctx),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: isReceiveTab
-                              ? AppTheme.successBorder(ctx)
-                              : AppTheme.infoBorder(ctx),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          isReceiveTab ? 'سجل الاستلام — $catName' : 'سجل التسليم — $catName',
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.bold,
+                            color: AppTheme.textPrimary(ctx),
+                          ),
                         ),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (matchingTxs.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 28),
+                    child: Text(
+                      isReceiveTab
+                          ? 'لا توجد حركات استلام مسجلة لصنف "$catName" حتى الآن.'
+                          : 'لا توجد حركات تسليم مسجلة لصنف "$catName" حتى الآن.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppTheme.textMuted(ctx), fontSize: 14),
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.58),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: matchingTxs.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (_, idx) {
+                        final tx = matchingTxs[idx];
+                        final txPieces = CategoryStockHelper.parseComponents(tx['pieces_json']);
+                        final summary = OrderDeliveryHelper.summarizeOrder(
+                          orderComps: txPieces,
+                          rawCategoryComps: catComps,
+                        );
+                        final label = CategoryStockHelper.formatSetsAndIndividual(
+                          summary.sets,
+                          summary.individualPieces,
+                        );
+                        final dateStr = StockMovementHelper.formatDateString12(
+                          (tx['created_at'] ?? tx['action_date'] ?? '').toString(),
+                        );
+                        final uphName = (tx['upholsterer_name'] ?? '').toString().trim();
+
+                        return Container(
+                          padding: const EdgeInsets.all(11),
+                          decoration: BoxDecoration(
+                            color: AppTheme.subtleBg(ctx),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: isReceiveTab
+                                  ? AppTheme.successBorder(ctx)
+                                  : AppTheme.infoBorder(ctx),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Expanded(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: AlignmentDirectional.centerStart,
-                                  child: Text(
-                                    '📅 $dateStr',
-                                    maxLines: 1,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold,
-                                      color: AppTheme.textPrimary(ctx),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: AlignmentDirectional.centerStart,
+                                      child: Text(
+                                        '📅 $dateStr',
+                                        maxLines: 1,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.bold,
+                                          color: AppTheme.textPrimary(ctx),
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: isReceiveTab ? Colors.green.shade700 : AppTheme.primaryNavy,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  label,
-                                  maxLines: 1,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.bold,
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: isReceiveTab ? Colors.green.shade700 : AppTheme.primaryNavy,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      label,
+                                      maxLines: 1,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
                                   ),
+                                  const SizedBox(width: 4),
+                                  IconButton(
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                                    tooltip: 'تعديل هذا السجل وتحديث الأرصدة',
+                                    icon: Icon(
+                                      Icons.edit_rounded,
+                                      size: 19,
+                                      color: AppTheme.accentOnSurface(ctx),
+                                    ),
+                                    onPressed: () async {
+                                      final updated = await _openEditTransactionModal(
+                                        category: category,
+                                        tx: tx,
+                                        isReceive: isReceiveTab,
+                                      );
+                                      if (updated && ctx.mounted) {
+                                        setSheetState(() {});
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ),
+                              if (uphName.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  'المنجد: $uphName • إجمالي القطع: ${summary.totalPieces} قطعة',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted(ctx)),
                                 ),
+                              ],
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: txPieces.map((p) {
+                                  final pName = (p['name'] ?? '').toString();
+                                  final pQty = CategoryStockHelper.parseInt(p['qty']);
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.cardBg(ctx),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: AppTheme.borderColor(ctx)),
+                                    ),
+                                    child: Text(
+                                      '$pName: $pQty',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppTheme.textBody(ctx),
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
                               ),
                             ],
                           ),
-                          if (uphName.isNotEmpty) ...[
-                            const SizedBox(height: 4),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// نافذة تعديل سجل محدد في كشف التسليم أو الاستلام مع تحديث رصيد المنجد ومخزن المعرض بدقة
+  Future<bool> _openEditTransactionModal({
+    required Map<String, dynamic> category,
+    required Map<String, dynamic> tx,
+    required bool isReceive,
+  }) async {
+    final String catName = (category['name'] ?? '').toString().trim();
+    final batch = _findMergedBatchForCategory(category);
+    final catComps = CategoryStockHelper.getMainComponents(category['components_json']);
+    final txPieces = CategoryStockHelper.parseComponents(tx['pieces_json']);
+
+    final Map<String, int> oldQtyByName = {};
+    final Map<String, int> baseQtyByName = {};
+    for (final c in catComps) {
+      final n = (c['name'] ?? '').toString().trim();
+      if (n.isEmpty) continue;
+      baseQtyByName[n] = math.max(1, CategoryStockHelper.parseInt(c['base_qty'] ?? c['qty'], fallback: 1));
+    }
+    for (final tp in txPieces) {
+      final n = (tp['name'] ?? '').toString().trim();
+      if (n.isEmpty) continue;
+      oldQtyByName[n] = CategoryStockHelper.parseInt(tp['qty']);
+      baseQtyByName.putIfAbsent(n, () => math.max(1, CategoryStockHelper.parseInt(tp['base_qty'], fallback: 1)));
+    }
+
+    final List<_PieceInputItem> pieceItems = baseQtyByName.entries.map((entry) {
+      return _PieceInputItem(
+        name: entry.key,
+        baseQty: entry.value,
+        initialQty: oldQtyByName[entry.key] ?? 0,
+        maxAllowed: -1,
+      );
+    }).toList();
+
+    final uphNameCtrl = TextEditingController(
+      text: (tx['upholsterer_name'] ?? '').toString().trim(),
+    );
+
+    final initBreak = CategoryStockHelper.computeBreakdownFromPieces(
+      pieceItems
+          .map((p) => {
+                'name': p.name,
+                'base_qty': p.baseQty,
+                'qty': oldQtyByName[p.name] ?? 0,
+              })
+          .toList(),
+      qtyKey: 'qty',
+      expectedComponentCount: catComps.length,
+    );
+    int setsCount = initBreak.completeSets;
+    final setsCtrl = TextEditingController(text: '$setsCount');
+    bool isSaving = false;
+
+    void applySetsToPieces(int newSets, StateSetter setModalState) {
+      final safeSets = math.max(0, newSets);
+      setModalState(() {
+        setsCount = safeSets;
+        setsCtrl.text = '$safeSets';
+        for (final p in pieceItems) {
+          p.qtyCtrl.text = '${safeSets * p.baseQty}';
+        }
+      });
+    }
+
+    final result = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.cardBg(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final livePieces = pieceItems
+              .map((p) => {
+                    'name': p.name,
+                    'base_qty': p.baseQty,
+                    'qty': math.max(0, int.tryParse(p.qtyCtrl.text.trim()) ?? 0),
+                  })
+              .toList();
+          final liveBreak = CategoryStockHelper.computeBreakdownFromPieces(
+            livePieces,
+            qtyKey: 'qty',
+            expectedComponentCount: catComps.length,
+          );
+          final liveText = liveBreak.totalPieces > 0
+              ? CategoryStockHelper.formatSetsAndIndividual(
+                  liveBreak.completeSets,
+                  liveBreak.individualPieces,
+                )
+              : '0 (تصفير السجل)';
+
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+              left: 16,
+              right: 16,
+              top: 14,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 44,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: AppTheme.borderColor(ctx),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: (isReceive ? Colors.green : AppTheme.primaryNavy).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          Icons.edit_rounded,
+                          color: isReceive ? Colors.green.shade700 : AppTheme.accentOnSurface(ctx),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             Text(
-                              'المنجد: $uphName • إجمالي القطع: ${summary.totalPieces} قطعة',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              isReceive ? 'تعديل سجل الاستلام' : 'تعديل سجل التسليم',
+                              style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold),
+                            ),
+                            Text(
+                              isReceive
+                                  ? 'الصنف: $catName • سيتم تعديل المخزن والمنجد تلقائياً'
+                                  : 'الصنف: $catName • سيتم تحديث رصيد التسليم تلقائياً',
                               style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted(ctx)),
                             ),
                           ],
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: txPieces.map((p) {
-                              final pName = (p['name'] ?? '').toString();
-                              final pQty = CategoryStockHelper.parseInt(p['qty']);
-                              return Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.cardBg(ctx),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: AppTheme.borderColor(ctx)),
-                                ),
-                                child: Text(
-                                  '$pName: $pQty',
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.pop(ctx, false),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: uphNameCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'اسم المنجد / الورشة',
+                      prefixIcon: const Icon(Icons.person_outline_rounded),
+                      isDense: true,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppTheme.subtleBg(ctx),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.borderColor(ctx)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'عدد الأطقم الكاملة:',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13.5,
+                              color: AppTheme.textPrimary(ctx),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.remove_circle_outline, color: Colors.red),
+                          onPressed: setsCount > 0 ? () => applySetsToPieces(setsCount - 1, setModalState) : null,
+                        ),
+                        SizedBox(
+                          width: 52,
+                          child: TextField(
+                            controller: setsCtrl,
+                            keyboardType: TextInputType.number,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+                            ),
+                            onChanged: (v) {
+                              final parsed = math.max(0, int.tryParse(v.trim()) ?? 0);
+                              setModalState(() {
+                                setsCount = parsed;
+                                for (final p in pieceItems) {
+                                  p.qtyCtrl.text = '${parsed * p.baseQty}';
+                                }
+                              });
+                            },
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.add_circle_outline, color: Colors.green),
+                          onPressed: () => applySetsToPieces(setsCount + 1, setModalState),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  ...pieceItems.map((piece) {
+                    final curQ = math.max(0, int.tryParse(piece.qtyCtrl.text.trim()) ?? 0);
+                    final oldQ = oldQtyByName[piece.name] ?? 0;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.cardBg(ctx),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.borderColor(ctx)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  piece.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 11.5,
                                     fontWeight: FontWeight.bold,
-                                    color: AppTheme.textBody(ctx),
+                                    fontSize: 14,
+                                    color: AppTheme.textPrimary(ctx),
                                   ),
                                 ),
-                              );
-                            }).toList(),
+                                Text(
+                                  'السابق بالسجل: $oldQ • النسبة: ${piece.baseQty}',
+                                  style: TextStyle(fontSize: 11, color: AppTheme.textMuted(ctx)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Material(
+                            color: Colors.red.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: curQ > 0
+                                  ? () => setModalState(() => piece.qtyCtrl.text = '${curQ - 1}')
+                                  : null,
+                              child: const Padding(
+                                padding: EdgeInsets.all(7.0),
+                                child: Icon(Icons.remove, color: Colors.red, size: 20),
+                              ),
+                            ),
+                          ),
+                          Container(
+                            width: 48,
+                            margin: const EdgeInsets.symmetric(horizontal: 4),
+                            child: TextField(
+                              controller: piece.qtyCtrl,
+                              keyboardType: TextInputType.number,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15.5,
+                                color: AppTheme.textPrimary(ctx),
+                              ),
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                              ),
+                              onChanged: (_) => setModalState(() {}),
+                            ),
+                          ),
+                          Material(
+                            color: Colors.green.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(8),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => setModalState(() => piece.qtyCtrl.text = '${curQ + 1}'),
+                              child: const Padding(
+                                padding: EdgeInsets.all(7.0),
+                                child: Icon(Icons.add, color: Colors.green, size: 20),
+                              ),
+                            ),
                           ),
                         ],
                       ),
                     );
-                  },
-                ),
+                  }),
+
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: isReceive ? AppTheme.successBg(ctx) : AppTheme.infoBg(ctx),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isReceive ? AppTheme.successBorder(ctx) : AppTheme.infoBorder(ctx),
+                      ),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'الكمية الجديدة بالسجل: $liveText (${liveBreak.totalPieces} قطعة)',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                          color: isReceive ? AppTheme.successFg(ctx) : AppTheme.infoFg(ctx),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: isReceive ? Colors.green.shade700 : AppTheme.primaryNavy,
+                      foregroundColor: isReceive ? Colors.white : AppTheme.brightGold,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: isSaving
+                        ? null
+                        : () async {
+                            setModalState(() => isSaving = true);
+                            final uphName = uphNameCtrl.text.trim().isNotEmpty
+                                ? uphNameCtrl.text.trim()
+                                : (tx['upholsterer_name'] ?? 'ورشة التنجيد').toString();
+                            final editedPieces = pieceItems
+                                .map((p) => {
+                                      'name': p.name,
+                                      'qty': math.max(0, int.tryParse(p.qtyCtrl.text.trim()) ?? 0),
+                                      'base_qty': p.baseQty,
+                                    })
+                                .toList();
+                            final ok = await _executeEditTransaction(
+                              category: category,
+                              existingBatch: batch,
+                              tx: tx,
+                              isReceive: isReceive,
+                              upholstererName: uphName,
+                              oldQtyByName: oldQtyByName,
+                              editedPieces: editedPieces,
+                            );
+                            if (ctx.mounted) {
+                              if (ok) {
+                                Navigator.pop(ctx, true);
+                              } else {
+                                setModalState(() => isSaving = false);
+                              }
+                            }
+                          },
+                    icon: isSaving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.check_circle_rounded),
+                    label: const Text(
+                      'حفظ تعديل السجل وتحديث الأرصدة',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
               ),
-          ],
-        ),
+            ),
+          );
+        },
       ),
-    );
+    ).whenComplete(() {
+      uphNameCtrl.dispose();
+      setsCtrl.dispose();
+      for (final p in pieceItems) {
+        p.dispose();
+      }
+    });
+
+    return result == true;
+  }
+
+  /// تنفيذ تعديل سجل تسليم أو استلام مع استرجاع/إضافة الفروق في رصيد المنجد ومخزن المعرض
+  Future<bool> _executeEditTransaction({
+    required Map<String, dynamic> category,
+    required Map<String, dynamic>? existingBatch,
+    required Map<String, dynamic> tx,
+    required bool isReceive,
+    required String upholstererName,
+    required Map<String, int> oldQtyByName,
+    required List<Map<String, dynamic>> editedPieces,
+  }) async {
+    try {
+      final db = await DBHelper.instance.database;
+      final int catId = CategoryStockHelper.parseInt(category['id']);
+      final String catName = (category['name'] ?? '').toString().trim();
+      final int txId = CategoryStockHelper.parseInt(tx['id']);
+      final today = UpholstererStatementHelper.formatIsoDate(DateTime.now());
+      final catComps = CategoryStockHelper.getMainComponents(category['components_json']);
+
+      final newBreak = CategoryStockHelper.computeBreakdownFromPieces(
+        editedPieces,
+        qtyKey: 'qty',
+        expectedComponentCount: catComps.length,
+      );
+
+      final nonZeroEdited = editedPieces
+          .where((ep) => CategoryStockHelper.parseInt(ep['qty']) > 0)
+          .toList();
+
+      final List<Map<String, dynamic>> stockDeltas = [];
+      final mergedPieces = _buildCategoryWorkshopPieces(category, existingBatch);
+
+      for (final ep in editedPieces) {
+        final pName = (ep['name'] ?? '').toString().trim();
+        final newQty = CategoryStockHelper.parseInt(ep['qty']);
+        final oldQty = oldQtyByName[pName] ?? 0;
+        final int diff = newQty - oldQty;
+        final bQty = math.max(1, CategoryStockHelper.parseInt(ep['base_qty'], fallback: 1));
+
+        if (diff != 0) {
+          stockDeltas.add({'name': pName, 'delta': diff, 'base_qty': bQty});
+        }
+
+        final idx = mergedPieces.indexWhere((m) => (m['name'] ?? '').toString().trim() == pName);
+        if (idx != -1) {
+          if (isReceive) {
+            final curRec = CategoryStockHelper.parseInt(mergedPieces[idx]['received_qty']);
+            mergedPieces[idx]['received_qty'] = math.max(0, curRec + diff);
+            mergedPieces[idx]['received_date'] = today;
+          } else {
+            final curSent = CategoryStockHelper.parseInt(mergedPieces[idx]['sent_qty']);
+            mergedPieces[idx]['sent_qty'] = math.max(0, curSent + diff);
+            mergedPieces[idx]['sent_date'] = today;
+          }
+        } else if (diff > 0) {
+          mergedPieces.add({
+            'name': pName,
+            'base_qty': bQty,
+            'sent_qty': isReceive ? 0 : diff,
+            'received_qty': isReceive ? diff : 0,
+            'sent_date': isReceive ? null : today,
+            'received_date': isReceive ? today : null,
+          });
+        }
+      }
+
+      int totalSent = 0;
+      int totalRec = 0;
+      for (final mp in mergedPieces) {
+        totalSent += CategoryStockHelper.parseInt(mp['sent_qty']);
+        totalRec += CategoryStockHelper.parseInt(mp['received_qty']);
+      }
+      final mainMerged = CategoryStockHelper.getMainComponents(mergedPieces);
+      final totalSentSets = CategoryStockHelper.computeBreakdownFromPieces(
+        mainMerged,
+        qtyKey: 'sent_qty',
+        expectedComponentCount: catComps.length,
+      ).completeSets;
+      final totalRecSets = CategoryStockHelper.computeBreakdownFromPieces(
+        mainMerged,
+        qtyKey: 'received_qty',
+        expectedComponentCount: catComps.length,
+      ).completeSets;
+
+      int oldStockSets = CategoryStockHelper.parseInt(category['stock_qty']);
+      int newStockSets = oldStockSets;
+
+      await db.transaction((txn) async {
+        // 1. تحديث سجل الحركة نفسها
+        await txn.update(
+          'upholsterer_transactions',
+          {
+            'upholsterer_name': upholstererName,
+            'sets_count': newBreak.completeSets,
+            'pieces_json': jsonEncode(nonZeroEdited.isNotEmpty ? nonZeroEdited : editedPieces),
+            'total_pieces': newBreak.totalPieces,
+          },
+          where: 'id = ?',
+          whereArgs: [txId],
+        );
+
+        // 2. تحديث رصيد المنجد في upholsterer_batches
+        if (existingBatch != null) {
+          await txn.update(
+            'upholsterer_batches',
+            {
+              'upholsterer_name': upholstererName,
+              'total_sent': totalSent,
+              'received_qty': totalRec,
+              'sets_sent': totalSentSets,
+              'sets_received': totalRecSets,
+              'pieces_json': jsonEncode(mergedPieces),
+            },
+            where: 'id = ?',
+            whereArgs: [existingBatch['id']],
+          );
+        }
+
+        // 3. في حالة تعديل سجل الاستلام: عكس أو إضافة الفرق مباشرة في مخزن المعرض
+        if (isReceive && stockDeltas.isNotEmpty) {
+          final catRows = await txn.query('categories', where: 'id = ?', whereArgs: [catId]);
+          if (catRows.isNotEmpty) {
+            oldStockSets = CategoryStockHelper.parseInt(catRows.first['stock_qty']);
+            final updatedCatComps = CategoryStockHelper.parseComponents(catRows.first['components_json']);
+            for (final sd in stockDeltas) {
+              final pName = (sd['name'] ?? '').toString().trim();
+              final delta = sd['delta'] as int;
+              final bQ = math.max(1, CategoryStockHelper.parseInt(sd['base_qty'], fallback: 1));
+              final cIdx = updatedCatComps.indexWhere((c) => (c['name'] ?? '').toString().trim() == pName);
+              if (cIdx != -1) {
+                updatedCatComps[cIdx]['qty'] = math.max(0, CategoryStockHelper.parseInt(updatedCatComps[cIdx]['qty']) + delta);
+              } else if (delta > 0) {
+                updatedCatComps.add({'name': pName, 'base_qty': bQ, 'qty': delta});
+              }
+            }
+            newStockSets = CategoryStockHelper.computeBreakdownFromPieces(
+              CategoryStockHelper.getMainComponents(updatedCatComps),
+            ).completeSets;
+            await txn.update(
+              'categories',
+              {
+                'stock_qty': newStockSets,
+                'components_json': jsonEncode(updatedCatComps),
+              },
+              where: 'id = ?',
+              whereArgs: [catId],
+            );
+          }
+        }
+      });
+
+      if (stockDeltas.isNotEmpty) {
+        await StockMovementHelper.logMovement(
+          categoryId: catId,
+          categoryName: catName,
+          movementType: isReceive ? 'upholsterer_in' : 'upholsterer_out',
+          qtyChange: isReceive ? (newStockSets - oldStockSets) : 0,
+          stockAfter: isReceive ? newStockSets : CategoryStockHelper.parseInt(category['stock_qty']),
+          piecesDelta: isReceive
+              ? stockDeltas.map((sd) => {'name': sd['name'], 'delta': sd['delta']}).toList()
+              : null,
+          notes: isReceive
+              ? 'تعديل سجل استلام من المنجد ($upholstererName) لصنف "$catName" — تم تحديث رصيد المخزن والتسليم'
+              : 'تعديل سجل تسليم للمنجد ($upholstererName) لصنف "$catName"',
+        );
+      }
+
+      await _load();
+      AppEvents.instance.notifyAll();
+      if (mounted) {
+        AppNotification.showSuccess(
+          context,
+          isReceive
+              ? 'تم تعديل سجل الاستلام وتحديث رصيد المخزن والمنجد بنجاح'
+              : 'تم تعديل سجل التسليم وتحديث رصيد المنجد بنجاح',
+        );
+      }
+      return true;
+    } catch (e) {
+      if (mounted) {
+        AppNotification.showError(context, 'تعذر تعديل السجل: $e');
+      }
+      return false;
+    }
   }
 
   /// نافذة التنفيذ المباشرة عند الضغط على أي طقم (في تاب استلام أو تاب تسليم)

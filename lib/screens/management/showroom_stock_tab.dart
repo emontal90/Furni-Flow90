@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' as intl;
 import '../../components/refreshable_empty_view.dart';
+import '../../components/searchable_picker.dart';
 import '../../core/app_events.dart';
 import '../../core/app_notification.dart';
 import '../../core/app_theme.dart';
@@ -46,6 +47,10 @@ class _ShowroomStockTabState extends State<ShowroomStockTab> {
   // فلتر استعراض مخزون الترابيزات فقط
   bool _filterTablesOnly = false;
 
+  // شريط البحث باسم الطقم / الصنف
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _searchQuery = '';
+
   @override
   void initState() {
     super.initState();
@@ -56,6 +61,7 @@ class _ShowroomStockTabState extends State<ShowroomStockTab> {
   @override
   void dispose() {
     AppEvents.instance.refreshNotifier.removeListener(_load);
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -1350,7 +1356,14 @@ class _ShowroomStockTabState extends State<ShowroomStockTab> {
   // ---------------------------------------------------------------------------
   @override
   Widget build(BuildContext context) {
-    final effectiveCategories = _historicalCategories ?? _categories;
+    final allCategories = _historicalCategories ?? _categories;
+    final normQuery = SearchableSelectFormField.normalizeArabic(_searchQuery);
+    final effectiveCategories = normQuery.isEmpty
+        ? allCategories
+        : allCategories.where((cat) {
+            final name = (cat['name'] ?? '').toString();
+            return SearchableSelectFormField.normalizeArabic(name).contains(normQuery);
+          }).toList();
     final bool isHistoricalMode = _selectedHistoryDate != null;
     final dateFormatted = isHistoricalMode
         ? intl.DateFormat('yyyy-MM-dd').format(_selectedHistoryDate!)
@@ -1589,18 +1602,46 @@ class _ShowroomStockTabState extends State<ShowroomStockTab> {
           ),
         ),
 
+        // شريط البحث باسم الطقم
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+          child: TextField(
+            controller: _searchCtrl,
+            decoration: InputDecoration(
+              hintText: 'بحث باسم الطقم / الصنف...',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              suffixIcon: _searchQuery.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear, size: 18),
+                      onPressed: () {
+                        setState(() {
+                          _searchCtrl.clear();
+                          _searchQuery = '';
+                        });
+                      },
+                    )
+                  : null,
+            ),
+            onChanged: (v) => setState(() => _searchQuery = v),
+          ),
+        ),
+
         // قائمة الأصناف
         Expanded(
           child: RefreshIndicator(
             onRefresh: _load,
             child: effectiveCategories.isEmpty
-                ? const RefreshableEmptyView(
+                ? RefreshableEmptyView(
                     child: Padding(
-                      padding: EdgeInsets.all(24.0),
+                      padding: const EdgeInsets.all(24.0),
                       child: Text(
-                        'لا توجد أصناف في المخزن حالياً.\nيمكنك إضافة الأصناف من تبويب (الأصناف ومكوناتها).',
+                        _searchQuery.trim().isNotEmpty
+                            ? 'لا توجد أصناف مطابقة للبحث "${_searchQuery.trim()}".'
+                            : 'لا توجد أصناف في المخزن حالياً.\nيمكنك إضافة الأصناف من تبويب (الأصناف ومكوناتها).',
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.grey, fontSize: 16),
+                        style: const TextStyle(color: Colors.grey, fontSize: 16),
                       ),
                     ),
                   )
