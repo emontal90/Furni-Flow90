@@ -12,8 +12,10 @@ import '../core/category_stock_helper.dart';
 import '../core/db_helper.dart';
 import '../core/order_delivery_helper.dart';
 import '../core/stock_movement_helper.dart';
+import '../core/upholsterer_helper.dart';
 import '../core/upholsterer_statement_helper.dart';
 import 'upholsterer_statement_screen.dart';
+import 'upholsterers_management_screen.dart';
 
 class UpholstererScreen extends StatefulWidget {
   const UpholstererScreen({super.key});
@@ -46,6 +48,7 @@ class _UpholstererScreenState extends State<UpholstererScreen>
   List<Map<String, dynamic>> _categories = [];
   List<Map<String, dynamic>> _batches = [];
   List<Map<String, dynamic>> _transactions = [];
+  List<Map<String, dynamic>> _registeredUpholsterers = [];
 
   final Set<int> _expandedCategoryIds = {};
   final TextEditingController _searchCtrl = TextEditingController();
@@ -193,14 +196,85 @@ class _UpholstererScreenState extends State<UpholstererScreen>
     try {
       txs = await db.query('upholsterer_transactions', orderBy: 'id DESC');
     } catch (_) {}
+    final uphs = await UpholstererHelper.listUpholsterers();
 
     if (mounted) {
       setState(() {
         _categories = cats;
         _batches = batches;
         _transactions = txs;
+        _registeredUpholsterers = uphs;
       });
     }
+  }
+
+  /// بناء قائمة منسدلة رسمية بأسماء المنجدين المسجلين فقط
+  Widget _buildUpholstererDropdownField({
+    required BuildContext ctx,
+    required String? selectedName,
+    required String labelText,
+    String? errorText,
+    required ValueChanged<String?> onChanged,
+  }) {
+    final List<String> names = _registeredUpholsterers
+        .map((u) => (u['name'] ?? '').toString().trim())
+        .where((n) => n.isNotEmpty)
+        .toList();
+    if (selectedName != null &&
+        selectedName.trim().isNotEmpty &&
+        !names.contains(selectedName.trim())) {
+      names.insert(0, selectedName.trim());
+    }
+
+    if (names.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: AppTheme.warningBg(ctx),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppTheme.warningBorder(ctx)),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.info_outline, color: AppTheme.warningFg(ctx), size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'لا يوجد منجدون مسجلون. اضغط (+) لإضافة منجد أولاً.',
+                style: TextStyle(fontSize: 12, color: AppTheme.warningFg(ctx), fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return DropdownButtonFormField<String>(
+      initialValue: (selectedName != null && names.contains(selectedName)) ? selectedName : null,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: labelText,
+        prefixIcon: const Icon(Icons.person_outline_rounded),
+        errorText: errorText,
+        isDense: true,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      items: names.map((name) {
+        final match = _registeredUpholsterers.cast<Map<String, dynamic>?>().firstWhere(
+              (u) => (u?['name'] ?? '').toString().trim() == name,
+              orElse: () => null,
+            );
+        final phone = (match?['phone'] ?? '').toString().trim();
+        return DropdownMenuItem<String>(
+          value: name,
+          child: Text(
+            phone.isNotEmpty ? '$name ($phone)' : name,
+            overflow: TextOverflow.ellipsis,
+          ),
+        );
+      }).toList(),
+      onChanged: onChanged,
+    );
   }
 
   /// جلب الدفعة المدمجة الخاصة بصنف معين (إن وجدت) مع تجميع القطع على أساس مكونات الصنف الرسمية
@@ -262,25 +336,6 @@ class _UpholstererScreenState extends State<UpholstererScreen>
     }
 
     return byName.values.toList();
-  }
-
-  Set<String> _collectPreviousUpholsterers({int? categoryId}) {
-    final names = <String>{};
-    for (final b in _batches) {
-      if (categoryId != null && CategoryStockHelper.parseInt(b['category_id']) != categoryId) {
-        continue;
-      }
-      final n = (b['upholsterer_name'] ?? '').toString().trim();
-      if (n.isNotEmpty && n != 'ورشة التنجيد' && n != 'ورشه التنجيد') names.add(n);
-    }
-    for (final t in _transactions) {
-      if (categoryId != null && CategoryStockHelper.parseInt(t['category_id']) != categoryId) {
-        continue;
-      }
-      final n = (t['upholsterer_name'] ?? '').toString().trim();
-      if (n.isNotEmpty && n != 'ورشة التنجيد' && n != 'ورشه التنجيد') names.add(n);
-    }
-    return names;
   }
 
   /// نافذة عرض القطع الفردية المتبقية عند الضغط على أفاتار "فردي"
@@ -642,9 +697,8 @@ class _UpholstererScreenState extends State<UpholstererScreen>
       );
     }).toList();
 
-    final uphNameCtrl = TextEditingController(
-      text: (tx['upholsterer_name'] ?? '').toString().trim(),
-    );
+    String? selectedUphName = (tx['upholsterer_name'] ?? '').toString().trim();
+    if (selectedUphName.isEmpty) selectedUphName = null;
 
     final initBreak = CategoryStockHelper.computeBreakdownFromPieces(
       pieceItems
@@ -675,6 +729,7 @@ class _UpholstererScreenState extends State<UpholstererScreen>
     final result = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppTheme.cardBg(context),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
@@ -701,12 +756,7 @@ class _UpholstererScreenState extends State<UpholstererScreen>
               : '0 (تصفير السجل)';
 
           return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-              left: 16,
-              right: 16,
-              top: 14,
-            ),
+            padding: AppTheme.modalSheetPadding(ctx, top: 14),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -761,14 +811,11 @@ class _UpholstererScreenState extends State<UpholstererScreen>
                     ],
                   ),
                   const SizedBox(height: 10),
-                  TextField(
-                    controller: uphNameCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'اسم المنجد / الورشة',
-                      prefixIcon: const Icon(Icons.person_outline_rounded),
-                      isDense: true,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
+                  _buildUpholstererDropdownField(
+                    ctx: ctx,
+                    selectedName: selectedUphName,
+                    labelText: 'اسم المنجد / الورشة',
+                    onChanged: (v) => setModalState(() => selectedUphName = v),
                   ),
                   const SizedBox(height: 12),
 
@@ -945,8 +992,8 @@ class _UpholstererScreenState extends State<UpholstererScreen>
                         ? null
                         : () async {
                             setModalState(() => isSaving = true);
-                            final uphName = uphNameCtrl.text.trim().isNotEmpty
-                                ? uphNameCtrl.text.trim()
+                            final uphName = (selectedUphName ?? '').trim().isNotEmpty
+                                ? selectedUphName!.trim()
                                 : (tx['upholsterer_name'] ?? 'ورشة التنجيد').toString();
                             final editedPieces = pieceItems
                                 .map((p) => {
@@ -991,7 +1038,6 @@ class _UpholstererScreenState extends State<UpholstererScreen>
         },
       ),
     ).whenComplete(() {
-      uphNameCtrl.dispose();
       setsCtrl.dispose();
       for (final p in pieceItems) {
         p.dispose();
@@ -1211,21 +1257,15 @@ class _UpholstererScreenState extends State<UpholstererScreen>
       return;
     }
 
-    final int catId = CategoryStockHelper.parseInt(category['id']);
-    final previousUpholsterersForCategory = _collectPreviousUpholsterers(categoryId: catId);
-    final allPreviousUpholsterers = _collectPreviousUpholsterers();
-    // في الاستلام: نفضل أسماء المنجدين الذين تم تسليم هذا الطقم لهم، وإن لم توجد فمن جميع المعاملات
-    final relevantUpholsterers = isReceive && previousUpholsterersForCategory.isNotEmpty
-        ? previousUpholsterersForCategory
-        : (isReceive ? allPreviousUpholsterers : allPreviousUpholsterers);
-
     // ملء اسم المنجد المسجل سابقاً إن وجد
     final existingUph = batch != null ? (batch['upholsterer_name'] ?? '').toString().trim() : '';
-    final uphNameCtrl = TextEditingController(
-      text: existingUph.isNotEmpty && existingUph != 'ورشة التنجيد' && existingUph != 'ورشه التنجيد'
-          ? existingUph
-          : '',
-    );
+    final registeredNames = _registeredUpholsterers
+        .map((u) => (u['name'] ?? '').toString().trim())
+        .where((n) => n.isNotEmpty)
+        .toList();
+    String? selectedUphName = (existingUph.isNotEmpty && registeredNames.contains(existingUph))
+        ? existingUph
+        : null;
     String? uphError;
 
     final remBreak = CategoryStockHelper.computeBreakdownFromPieces(
@@ -1379,68 +1419,19 @@ class _UpholstererScreenState extends State<UpholstererScreen>
                   ],
                   const SizedBox(height: 12),
 
-                  // اسم المنجد (إجباري)
-                  TextField(
-                    controller: uphNameCtrl,
-                    onChanged: (_) {
-                      if (uphError != null) {
-                        setModalState(() => uphError = null);
-                      }
+                  // اسم المنجد من القائمة الرسمية المسجلة فقط
+                  _buildUpholstererDropdownField(
+                    ctx: ctx,
+                    selectedName: selectedUphName,
+                    labelText: isReceive ? 'اختر اسم المنجد المستلم منه *' : 'اختر اسم المنجد / الورشة *',
+                    errorText: uphError,
+                    onChanged: (v) {
+                      setModalState(() {
+                        selectedUphName = v;
+                        uphError = null;
+                      });
                     },
-                    decoration: InputDecoration(
-                      labelText: isReceive ? 'اسم المنجد المستلم منه *' : 'اسم المنجد / الورشة *',
-                      hintText: isReceive
-                          ? (relevantUpholsterers.isNotEmpty
-                              ? 'اختر اسم المنجد من القائمة أدناه أو اكتب اسمه'
-                              : 'اكتب اسم المنجد المستلم منه')
-                          : 'اكتب اسم المنجد أو اختر من المسجلين سابقاً',
-                      prefixIcon: const Icon(Icons.person_outline_rounded),
-                      errorText: uphError,
-                      helperText: isReceive
-                          ? 'يجب تحديد اسم المنجد المستلم منه'
-                          : 'يجب كتابة أو اختيار اسم المنجد لإتمام التسليم',
-                    ),
                   ),
-                  if (relevantUpholsterers.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Icon(Icons.history_rounded, size: 14, color: AppTheme.textMuted(ctx)),
-                        const SizedBox(width: 4),
-                        Text(
-                          isReceive ? 'منجدون تم التسليم لهم سابقاً (اضغط للاختيار):' : 'منجدون مسجلون سابقاً (اضغط للاختيار):',
-                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textMuted(ctx)),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: relevantUpholsterers.map((name) {
-                        final isSelected = uphNameCtrl.text.trim() == name;
-                        return ChoiceChip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text(
-                            name,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                              color: isSelected ? Colors.white : AppTheme.textPrimary(ctx),
-                            ),
-                          ),
-                          selected: isSelected,
-                          selectedColor: isReceive ? Colors.green.shade700 : AppTheme.primaryNavy,
-                          onSelected: (selected) {
-                            setModalState(() {
-                              uphNameCtrl.text = selected ? name : '';
-                              uphError = null;
-                            });
-                          },
-                        );
-                      }).toList(),
-                    ),
-                  ],
                   const SizedBox(height: 12),
 
                   // عداد عدد الأطقم الكاملة
@@ -1682,18 +1673,18 @@ class _UpholstererScreenState extends State<UpholstererScreen>
                     onPressed: isSaving
                         ? null
                         : () async {
-                            final rawUphName = uphNameCtrl.text.trim();
+                            final rawUphName = (selectedUphName ?? '').trim();
                             if (rawUphName.isEmpty) {
                               setModalState(() {
                                 uphError = isReceive
-                                    ? 'برجاء اختيار أو كتابة اسم المنجد المستلم منه'
-                                    : 'برجاء كتابة أو اختيار اسم المنجد أولاً';
+                                    ? 'برجاء اختيار اسم المنجد المستلم منه'
+                                    : 'برجاء اختيار اسم المنجد أولاً';
                               });
                               AppNotification.showError(
                                 context,
                                 isReceive
                                     ? 'يجب تحديد اسم المنجد المستلم منه للمتابعة'
-                                    : 'لا يمكن إتمام التسليم بدون إدخال اسم المنجد / الورشة',
+                                    : 'لا يمكن إتمام التسليم بدون اختيار اسم المنجد / الورشة',
                               );
                               return;
                             }
@@ -1756,7 +1747,6 @@ class _UpholstererScreenState extends State<UpholstererScreen>
         },
       ),
     ).whenComplete(() {
-      uphNameCtrl.dispose();
       setsCtrl.dispose();
       for (final p in pieceItems) {
         p.dispose();
@@ -1922,9 +1912,7 @@ class _UpholstererScreenState extends State<UpholstererScreen>
     );
 
     final existingUph = batch != null ? (batch['upholsterer_name'] ?? '').toString().trim() : '';
-    final uphNameCtrl = TextEditingController(
-      text: existingUph.isNotEmpty ? existingUph : 'ورشة التنجيد',
-    );
+    String? selectedUphName = existingUph.isNotEmpty ? existingUph : null;
 
     int setsCount = remBreak.completeSets;
     final setsCtrl = TextEditingController(text: '$setsCount');
@@ -1960,6 +1948,7 @@ class _UpholstererScreenState extends State<UpholstererScreen>
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppTheme.cardBg(context),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
@@ -1986,12 +1975,7 @@ class _UpholstererScreenState extends State<UpholstererScreen>
               : 'لا يوجد رصيد لديه';
 
           return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-              left: 16,
-              right: 16,
-              top: 14,
-            ),
+            padding: AppTheme.modalSheetPadding(ctx, top: 14),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -2044,14 +2028,11 @@ class _UpholstererScreenState extends State<UpholstererScreen>
                     ],
                   ),
                   const SizedBox(height: 10),
-                  TextField(
-                    controller: uphNameCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'اسم المنجد / الورشة',
-                      prefixIcon: const Icon(Icons.person_outline_rounded),
-                      isDense: true,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
+                  _buildUpholstererDropdownField(
+                    ctx: ctx,
+                    selectedName: selectedUphName,
+                    labelText: 'اسم المنجد / الورشة',
+                    onChanged: (v) => setModalState(() => selectedUphName = v),
                   ),
                   const SizedBox(height: 12),
 
@@ -2235,8 +2216,8 @@ class _UpholstererScreenState extends State<UpholstererScreen>
                         ? null
                         : () async {
                             setModalState(() => isSaving = true);
-                            final uphName = uphNameCtrl.text.trim().isNotEmpty
-                                ? uphNameCtrl.text.trim()
+                            final uphName = (selectedUphName ?? '').trim().isNotEmpty
+                                ? selectedUphName!.trim()
                                 : 'ورشة التنجيد';
                             final targetPieces = pieceItems
                                 .map((p) => {
@@ -2276,7 +2257,6 @@ class _UpholstererScreenState extends State<UpholstererScreen>
         },
       ),
     ).whenComplete(() {
-      uphNameCtrl.dispose();
       setsCtrl.dispose();
       for (final p in pieceItems) {
         p.dispose();
@@ -2976,6 +2956,26 @@ class _UpholstererScreenState extends State<UpholstererScreen>
       appBar: AppBar(
         title: const AppBarTitleWithLogo(title: 'الأصناف لدى المنجد'),
         actions: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 6),
+            child: IconButton(
+              tooltip: 'إدارة وإضافة المنجدين',
+              style: IconButton.styleFrom(
+                backgroundColor: AppTheme.primaryNavy,
+                foregroundColor: AppTheme.royalGold,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const UpholsterersManagementScreen(),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.add_rounded, size: 22),
+            ),
+          ),
           Padding(
             padding: const EdgeInsetsDirectional.only(end: 10),
             child: ElevatedButton.icon(

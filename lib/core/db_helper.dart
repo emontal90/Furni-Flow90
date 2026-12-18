@@ -6,7 +6,7 @@ import 'package:sqflite/sqflite.dart';
 class DBHelper {
   static final DBHelper instance = DBHelper._init();
   static Database? _database;
-  static const int currentDbVersion = 2;
+  static const int currentDbVersion = 3;
 
   DBHelper._init();
 
@@ -174,6 +174,15 @@ class DBHelper {
       )
     ''');
 
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS upholsterers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        phone TEXT,
+        created_at TEXT NOT NULL
+      )
+    ''');
+
     await _createIndexes(db);
   }
 
@@ -261,6 +270,17 @@ class DBHelper {
       await safeExec('ALTER TABLE upholsterer_transactions ADD COLUMN unit_cost REAL NOT NULL DEFAULT 0');
 
       await _createIndexes(db);
+    }
+
+    if (oldVersion < 3) {
+      await safeExec('''
+        CREATE TABLE IF NOT EXISTS upholsterers (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL UNIQUE,
+          phone TEXT,
+          created_at TEXT NOT NULL
+        )
+      ''');
     }
   }
 
